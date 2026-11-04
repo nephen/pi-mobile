@@ -77,12 +77,18 @@
 	const PROTOCOL = 1; // src/protocol.ts
 
 	// Every machine this phone uses, each with its own key and connection (web/fleet.js).
+	//
+	// A hub can sit behind a path prefix, several computers sharing one HTTPS address (…/pm, …/pm-2), and then
+	// its API lives under that same prefix. `location.origin` alone drops the prefix, so every call lands on
+	// whoever owns the domain root and 401s: the base of this app is its origin plus its own folder.
+	const baseUrl = (u) => u.origin + u.pathname.replace(/\/[^/]*$/, "");
+	const HERE = baseUrl(location);
 	const fleet = window.PiFleet.createFleet({
 		seal,
 		open,
 		unb64u,
 		fetch: (...a) => fetch(...a),
-		origin: location.origin,
+		origin: HERE,
 		// The native app keeps the machines in its Keychain (native/ios/BRIDGE.md, `machines`).
 		storage: {
 			get: (k) => store.get(k),
@@ -1857,7 +1863,7 @@
 			const r = await rpc("pair", {});
 			// Only a secure link: the page's own origin first, else any https one, never a plain-http loopback fallback.
 			const secure = r.links.filter((l) => l.url.startsWith("https://"));
-			const here = secure.find((l) => l.url.startsWith(`${location.origin}/`)) || secure[0];
+			const here = secure.find((l) => l.url.startsWith(`${HERE}/`)) || secure[0];
 			if (!here) return toast("This computer has no secure address yet. Run /remote on it to set one up.", "error");
 			openSheet(
 				(body) => {
@@ -2186,7 +2192,7 @@
 							},
 						});
 				}
-				body.appendChild(el("div", "linkbox", m.primary ? location.origin : m.origin));
+				body.appendChild(el("div", "linkbox", m.primary ? HERE : m.origin));
 				if (m.primary) body.appendChild(el("p", "note", "This computer serves the app on this phone. To stop using it, unpair this device from the menu."));
 				else {
 					const b = el("button", "btn");
@@ -2499,12 +2505,13 @@
 		}
 		const m = /[#&]p=([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)/.exec(url.hash);
 		if (!m) throw new Error("That link has no pairing code; run /remote pair on the computer");
-		if (url.origin === location.origin) throw new Error("That's the computer this app runs on");
+		if (baseUrl(url) === HERE) throw new Error("That's the computer this app runs on");
 		if (url.protocol !== "https:") throw new Error("Only HTTPS addresses work here (for example its Tailscale address)");
 		const key = unb64u(m[2]);
+		const base = baseUrl(url);
 		let res;
 		try {
-			res = await fetch(`${url.origin}/api/pair`, {
+			res = await fetch(`${base}/api/pair`, {
 				method: "POST",
 				headers: { "content-type": "application/json" },
 				body: JSON.stringify({ p: m[1], b: seal(key, { t: Date.now(), name: deviceName() }) }),
@@ -2515,7 +2522,7 @@
 		const body = await res.json();
 		if (!res.ok || !body.b) throw new Error(body.error || `HTTP ${res.status}`);
 		const out = open(key, body.b);
-		fleet.add({ machine: out.machine?.id, name: out.host, origin: url.origin, d: out.d, k: out.k });
+		fleet.add({ machine: out.machine?.id, name: out.host, origin: base, d: out.d, k: out.k });
 		return out.host;
 	}
 
